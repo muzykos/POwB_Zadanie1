@@ -1,0 +1,5 @@
+# Requirements for running main.py
+# cairosvg is optional (only required for server-side SVG rasterization)
+Flask>=2.0
+Pillow>=9.0
+cairosvg>=2.0
