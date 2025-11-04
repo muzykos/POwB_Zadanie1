@@ -5,19 +5,15 @@ import os
 import io
 import datetime
 import statistics
+import urllib.parse
+import re
 
-# add cairosvg support for rasterizing SVG on server
 try:
     import cairosvg
     HAVE_CAIROSVG = True
 except Exception:
     cairosvg = None
     HAVE_CAIROSVG = False
-
-# app.py
-# Run: pip install Flask Pillow
-# Start: python app.py
-# Then open http://127.0.0.1:5000/
 
 UPLOAD_DIR = "uploads"
 ALLOWED_MIMES = {"image/png", "image/jpeg", "image/jpg", "image/svg+xml", "image/gif", "image/webp"}
@@ -26,9 +22,9 @@ app = Flask(__name__)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 
+# This route serves the main HTML page of the application, including the file upload form, image previews, and the gallery of uploaded images.
 @app.route("/")
 def index():
-    # Simple frontend: file upload, preview, sample images and list of uploaded images
     return """
 <!doctype html>
 <html>
@@ -61,8 +57,6 @@ def index():
 
   <section>
     <h3>Server samples / Selected image</h3>
-    <button onclick="showSample('/sample.svg')">Show sample SVG</button>
-    <button onclick="showSample('/sample.png')">Show sample PNG</button>
     <div id="serverContainer">
       <img id="serverImg" class="preview" src="" alt="Server sample preview">
       <canvas id="selCanvas"></canvas>
@@ -73,7 +67,7 @@ def index():
     </div>
   </section>
 
-  <section>
+  <section> 
     <h3>Uploaded images</h3>
     <div id="gallery"></div>
   </section>
@@ -85,7 +79,7 @@ const serverImg = document.getElementById('serverImg');
 const selCanvas = document.getElementById('selCanvas');
 const statsContent = document.getElementById('statsContent');
 let currentSource = null; // stores path or filename (e.g. '/uploads/name.png' or '/sample.png')
-let isSvg = false;
+let isSvg = false; 
 
 input.addEventListener('change', e => {
   const f = e.target.files[0];
@@ -120,19 +114,15 @@ async function loadGallery(){
   });
 }
 
-function showSample(path){
-  showImage(path + '?' + Date.now());
-}
-
 function showImage(path){
-  // path may be '/uploads/...' or '/sample.png' or '/sample.svg'
+  
   serverImg.src = path;
-  currentSource = path.split('?')[0]; // remove cache buster
+  currentSource = path.split('?')[0]; 
   statsContent.textContent = 'Select an area to compute stats.';
 }
 
-// Canvas selection logic
-let dragging = false;
+// Canvas selection logic 
+let dragging = false; 
 let startX = 0, startY = 0, curX = 0, curY = 0;
 
 function resizeCanvas(){
@@ -148,7 +138,7 @@ function resizeCanvas(){
 }
 
 function draw(){
-  const ctx = selCanvas.getContext('2d');
+  const ctx = selCanvas.getContext('2d'); 
   ctx.clearRect(0,0,selCanvas.width, selCanvas.height);
   if (dragging){
     const x = Math.min(startX, curX);
@@ -184,7 +174,7 @@ window.addEventListener('mouseup', async function(e){
   if (!dragging) return;
   dragging = false;
   draw();
-  // compute selection in image coordinates (natural)
+  
   const dispW = serverImg.clientWidth;
   const dispH = serverImg.clientHeight;
   const natW = serverImg.naturalWidth || dispW;
@@ -196,13 +186,8 @@ window.addEventListener('mouseup', async function(e){
   const w = Math.max(1, Math.round(Math.abs(curX - startX) * scaleX));
   const h = Math.max(1, Math.round(Math.abs(curY - startY) * scaleY));
   if (!currentSource) return;
-  // Only support raster images (uploads and sample.png)
+  
   const filename = currentSource.startsWith('/uploads/') ? decodeURIComponent(currentSource.replace('/uploads/','')) : currentSource.replace('/','');
-  // allow svg as well (will be rasterized server-side)
-  if (filename.endsWith('.svg')){
-    statsContent.textContent = 'SVG raster selection not supported.';
-    return;
-  }
   statsContent.textContent = 'Computing...';
   try {
     const res = await fetch('/stats', {
@@ -211,8 +196,7 @@ window.addEventListener('mouseup', async function(e){
       body: JSON.stringify({ filename: filename, x: x, y: y, w: w, h: h })
     });
     const j = await res.json();
-    if (!j.ok){ statsContent.textContent = 'Error: ' + j.error; return; }
-    // display stats
+    if (!j.ok){ statsContent.textContent = 'Error: ' + j.error; return; } 
     function fmt(v){ return Number(v).toFixed(2); }
     statsContent.innerHTML = [
       `Pixels: ${j.pixels}`,
@@ -226,7 +210,7 @@ window.addEventListener('mouseup', async function(e){
 });
 
 serverImg.addEventListener('load', () => {
-  // ensure canvas overlays image after it loads/display size known
+  
   resizeCanvas();
 });
 window.addEventListener('resize', resizeCanvas);
@@ -237,7 +221,7 @@ loadGallery();
 </html>
 """
 
-
+# This route handles the POST request for uploading image files. It saves the file to the UPLOAD_DIR with a timestamped filename and performs basic validation.
 @app.route("/upload", methods=["POST"])
 def upload():
     f = request.files.get("file")
@@ -247,15 +231,12 @@ def upload():
     if not filename:
         return jsonify({"ok": False, "error": "invalid filename"})
     mimetype = f.mimetype or ""
-    # allow common image mime types, but accept if startswith image/
     if mimetype not in ALLOWED_MIMES and not mimetype.startswith("image/"):
         return jsonify({"ok": False, "error": f"unsupported mime: {mimetype}"})
-    # save file with timestamp to avoid collisions
     ts = datetime.datetime.utcnow().strftime("%Y%m%d%H%M%S%f")
     name = f"{ts}_{filename}"
     path = os.path.join(UPLOAD_DIR, name)
     f.save(path)
-    # Optional: attempt to open with PIL to validate raster images (skip if svg)
     if mimetype != "image/svg+xml":
         try:
             with Image.open(path) as img:
@@ -265,82 +246,40 @@ def upload():
             return jsonify({"ok": False, "error": "invalid image file"})
     return jsonify({"ok": True, "name": name})
 
-
+# This route returns a JSON array of filenames currently present in the UPLOAD_DIR, sorted by upload time (most recent first).
 @app.route("/list")
 def list_uploads():
     files = [fn for fn in os.listdir(UPLOAD_DIR) if os.path.isfile(os.path.join(UPLOAD_DIR, fn))]
     files.sort(reverse=True)
     return jsonify(files)
 
-
+# This route serves static files from the UPLOAD_DIR. For SVG files, it dynamically checks and adds `width="100%"` and `height="100%"` attributes if they are missing, ensuring proper rendering in browsers.
 @app.route("/uploads/<path:filename>")
 def uploaded_file(filename):
-    # send file with correct mimetype; Flask will attempt to set it
+    if filename.lower().endswith(".svg"):
+        path = os.path.join(UPLOAD_DIR, filename)
+        if not os.path.exists(path):
+            return "File not found", 404
+        with open(path, "r", encoding="utf-8") as f:
+            svg_content = f.read()
+        
+        svg_tag_match = re.search(r"<svg[^>]*>", svg_content, re.IGNORECASE)
+        if svg_tag_match:
+            svg_tag = svg_tag_match.group(0)
+            if 'width=' not in svg_tag and 'height=' not in svg_tag:
+                modified_tag = svg_tag.replace(">", ' width="100%" height="100%">')
+                svg_content = svg_content.replace(svg_tag, modified_tag, 1)
+
+        return Response(svg_content, mimetype="image/svg+xml")
     return send_from_directory(UPLOAD_DIR, filename, as_attachment=False)
 
-
-@app.route("/sample.svg")
-def sample_svg():
-    svg = """<?xml version="1.0" encoding="UTF-8"?>
-<svg width="600" height="200" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="g" x1="0" x2="1">
-      <stop offset="0" stop-color="#ff8a00"/>
-      <stop offset="1" stop-color="#e52e71"/>
-    </linearGradient>
-  </defs>
-  <rect width="100%" height="100%" fill="#1e1e1e"/>
-  <g transform="translate(30,30)">
-    <rect width="540" height="140" rx="12" fill="url(#g)"/>
-    <text x="270" y="80" font-size="36" fill="#fff" font-family="Arial" text-anchor="middle">Sample SVG image</text>
-  </g>
-</svg>
-"""
-    return Response(svg, mimetype="image/svg+xml")
-
-
-@app.route("/sample.png")
-def sample_png():
-    # Dynamically create a PNG image using Pillow
-    W, H = 600, 200
-    image = Image.new("RGB", (W, H), (30, 30, 30))
-    draw = ImageDraw.Draw(image)
-    # Draw gradient-ish rectangle
-    for x in range(W):
-        r = int(255 * x / W)
-        g = int(138 * (1 - x / W))
-        b = int(128 * (x / W))
-        draw.line([(x, 50), (x, 150)], fill=(r, g, b))
-    # Draw text (default font)
-    text = "Sample PNG image"
-    try:
-        font = ImageFont.truetype("arial.ttf", 36)
-    except Exception:
-        font = ImageFont.load_default()
-    # get text bounding box (use textbbox for modern Pillow)
-    try:
-        bbox = draw.textbbox((0, 0), text, font=font)
-        w = bbox[2] - bbox[0]
-        h = bbox[3] - bbox[1]
-    except Exception:
-        # fallback for very old Pillow versions / fonts
-        if hasattr(font, "getsize"):
-            w, h = font.getsize(text)
-        else:
-            w, h = (len(text) * 6, 10)
-    draw.text(((W - w) / 2, (H - h) / 2), text, fill=(255, 255, 255), font=font)
-
-    buf = io.BytesIO()
-    image.save(buf, format="PNG")
-    buf.seek(0)
-    return Response(buf.getvalue(), mimetype="image/png")
-
+# This route calculates and returns statistical data (mean, median, variance, standard deviation) for the R, G, and B channels of a selected rectangular area within an image. It supports both raster images and SVG files (which are rasterized server-side).
 @app.route("/stats", methods=["POST"])
 def stats():
     data = request.get_json(silent=True)
     if not data:
         return jsonify({"ok": False, "error": "invalid JSON"})
-    filename = data.get("filename")
+    filename_raw = data.get("filename")
     try:
         x = int(data.get("x", 0))
         y = int(data.get("y", 0))
@@ -348,40 +287,35 @@ def stats():
         h = int(data.get("h", 0))
     except Exception:
         return jsonify({"ok": False, "error": "invalid coordinates"})
-    if not filename:
+    if not filename_raw:
         return jsonify({"ok": False, "error": "missing filename"})
-    safe_name = secure_filename(filename)
-    upload_path = os.path.join(UPLOAD_DIR, safe_name)
+    
+    safe_basename = secure_filename(filename_raw)
+    upload_path = os.path.join(UPLOAD_DIR, safe_basename)
     img = None
     try:
-        # SVG: rasterize to PNG via cairosvg (supports uploaded SVGs and sample.svg)
-        if safe_name.lower().endswith(".svg"):
+        if not os.path.exists(upload_path) or not os.path.isfile(upload_path):
+            return jsonify({"ok": False, "error": "File not found in uploads."})
+
+        if safe_basename.lower().endswith(".svg"):
             if not HAVE_CAIROSVG:
                 return jsonify({"ok": False, "error": "server missing cairosvg; pip install cairosvg"})
-            if os.path.exists(upload_path) and os.path.isfile(upload_path):
-                with open(upload_path, "rb") as f:
-                    svg_bytes = f.read()
-            elif safe_name == "sample.svg":
-                resp = sample_svg()
-                svg_bytes = resp.get_data()
             else:
-                return jsonify({"ok": False, "error": "file not found"})
-            try:
-                png_bytes = cairosvg.svg2png(bytestring=svg_bytes)
-                img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
-            except Exception as e:
-                return jsonify({"ok": False, "error": "failed to rasterize svg: " + str(e)})
+                try:
+                    png_bytes = cairosvg.svg2png(url="file://" + os.path.abspath(upload_path))
+                    img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
+                except Exception as e:
+                    try:
+                        with open(upload_path, "rb") as f:
+                            svg_bytes = f.read()
+                        png_bytes = cairosvg.svg2png(bytestring=svg_bytes)
+                        img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
+                    except Exception as inner_e:
+                        return jsonify({"ok": False, "error": f"Failed to rasterize SVG: {inner_e}"})
         else:
-            if os.path.exists(upload_path) and os.path.isfile(upload_path):
-                img = Image.open(upload_path).convert("RGB")
-            elif safe_name == "sample.png":
-                resp = sample_png()
-                img = Image.open(io.BytesIO(resp.get_data())).convert("RGB")
-            else:
-                return jsonify({"ok": False, "error": "file not found or unsupported (only raster images)"} )
+            img = Image.open(upload_path).convert("RGB")
     except Exception as e:
         return jsonify({"ok": False, "error": "failed to load image: " + str(e)})
-    # clamp rectangle to image bounds
     img_w, img_h = img.size
     left = max(0, min(img_w - 1, x))
     top = max(0, min(img_h - 1, y))
@@ -398,7 +332,6 @@ def stats():
         def stats_for(arr):
             mean = statistics.mean(arr)
             median = statistics.median(arr)
-            # population variance / stddev (pvariance/pstdev) to avoid errors for single sample
             variance = statistics.pvariance(arr) if len(arr) > 1 else 0.0
             stddev = statistics.pstdev(arr) if len(arr) > 1 else 0.0
             return {"mean": mean, "median": median, "variance": variance, "stddev": stddev}
@@ -416,7 +349,6 @@ def stats():
 
 
 if __name__ == "__main__":
-    # Use environment variable FLASK_DEBUG to control debug mode
     import os
     debug_mode = os.environ.get("FLASK_DEBUG", "False").lower() == "true"
     app.run(debug=debug_mode)
